@@ -71,8 +71,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       const { data } = await client.auth.getSession();
       handleAuthState(data?.session || null);
 
-      client.auth.onAuthStateChange((_event, session) => {
+      client.auth.onAuthStateChange((event, session) => {
         handleAuthState(session);
+        if (event === 'PASSWORD_RECOVERY') {
+          setTimeout(() => {
+            openProfileModal();
+            const alertEl = document.getElementById('profile-password-alert');
+            if (alertEl) {
+              alertEl.className = 'auth-alert success';
+              alertEl.textContent = 'Enlace de acceso validado. Introduce a continuación tu nueva contraseña.';
+              alertEl.style.display = 'block';
+            }
+          }, 400);
+        }
       });
     } catch (e) {
       console.warn('Error verificando sesión:', e);
