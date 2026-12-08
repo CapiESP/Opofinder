@@ -1,0 +1,19 @@
+services:
+  opofinder:
+    build: .
+    container_name: opofinder
+    restart: unless-stopped
+    ports:
+      - "8085:3000"
+    environment:
+      - TZ=Europe/Madrid
+      - PORT=3000
+      - DATA_DIR=/app/data
+      # Credenciales del administrador inicial (solo se usan en el primer arranque si no existe admin)
+      - ADMIN_EMAIL=admin@opofinder.local
+      - ADMIN_PASSWORD=opofinder2026
+      # Opcional: secreto para firmar sesiones (si se deja vacío, se genera y guarda automáticamente en ./data/.jwt_secret)
+      - JWT_SECRET=
+    volumes:
+      # Base de datos SQLite persistente en el Synology
+      - ./data:/app/data

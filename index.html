@@ -16,10 +16,7 @@
   <link rel="icon" type="image/png" href="favicon.png">
   
   <!-- Estilos Corporativos (Modo Claro & Oscuro) -->
-  <link rel="stylesheet" href="styles.css?v=14">
-  
-  <!-- Supabase JS Client (v2) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
 
@@ -129,7 +126,7 @@
       <p class="loading-step" id="loading-step-text">Conectando con el servidor oficial...</p>
       <div class="loading-security-badge-minimal">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-        <span>Acceso Cifrado &bull; Supabase Auth</span>
+        <span>Acceso Cifrado &bull; Servidor Local NAS</span>
       </div>
     </div>
   </div>
@@ -826,6 +823,40 @@
             </form>
           </div>
 
+          <!-- Administración Local NAS (solo visible para administradores) -->
+          <div id="admin-local-section" class="profile-section" style="display: none; margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border);">
+            <h4 style="font-size: 14px; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">
+              Administración Local (SQLite NAS)
+            </h4>
+            <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.45;">
+              Crea usuarios locales o aprueba solicitudes de la Beta directamente en tu NAS.
+            </p>
+
+            <div id="admin-local-alert" class="auth-alert" style="margin-bottom: 12px;"></div>
+
+            <form id="admin-create-user-form" onsubmit="handleAdminCreateUser(event)" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
+              <input type="email" id="admin-new-user-email" class="form-control" placeholder="nuevo.usuario@correo.es" required>
+              <input type="text" id="admin-new-user-password" class="form-control" placeholder="Contraseña (vacío = aleatoria automática)">
+              <button type="submit" id="admin-create-user-btn" class="btn btn-outline btn-block">
+                <span>Crear Usuario Local</span>
+              </button>
+            </form>
+
+            <div style="margin-bottom: 14px;">
+              <div style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">Solicitudes de Beta</div>
+              <div id="admin-beta-requests-list" style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted);">
+                Cargando solicitudes...
+              </div>
+            </div>
+
+            <div>
+              <div style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-bottom: 6px;">Usuarios Registrados</div>
+              <div id="admin-users-list" style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted);">
+                Cargando usuarios...
+              </div>
+            </div>
+          </div>
+
           <!-- Pie del Modal con Logout -->
           <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
             <span style="font-size: 12px; color: var(--text-muted);">Sesión activa en este dispositivo</span>
@@ -864,7 +895,7 @@
   </div>
 
   <!-- Scripts de la Aplicación -->
-  <script src="boe_codigos.js?v=14"></script>
-  <script src="app.js?v=14"></script>
+  <script src="boe_codigos.js?v=15"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

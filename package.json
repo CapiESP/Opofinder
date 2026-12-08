@@ -1,0 +1,12 @@
+{
+  "name": "opofinder-nas",
+  "version": "1.15.0",
+  "description": "OpoFinder - Buscador y seguidor de oposiciones con base de datos SQLite local para Synology NAS",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
