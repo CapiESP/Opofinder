@@ -1,5 +1,5 @@
-// OpoFinder - Service Worker v15 (Local SQLite NAS Backend)
-const CACHE_NAME = 'opofinder-cache-v15';
+// OpoFinder - Service Worker v16 (Restored Supabase Auth & DB)
+const CACHE_NAME = 'opofinder-cache-v16';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -41,13 +41,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Las llamadas a la API local, métodos no-GET o APIs externas (BOE) van directas a la red
-  if (
-    event.request.method !== 'GET' ||
-    event.request.url.includes('/api/') ||
-    event.request.url.includes('boe.es') ||
-    event.request.url.includes('supabase.co')
-  ) {
+  // Las llamadas a APIs externas (BOE, Supabase) van directas a la red
+  if (event.request.url.includes('boe.es') || event.request.url.includes('supabase.co')) {
     return;
   }
 

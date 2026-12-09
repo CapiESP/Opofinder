@@ -1,57 +1,30 @@
 /**
- * OpoFinder - Lógica Principal con Backend Local SQLite (Synology NAS) & Mobile-First
+ * OpoFinder - Lógica Principal con Supabase Auth & Mobile-First
  * Exclusivo para usuarios autenticados
  */
 
-// --- 1. Cliente API Local (SQLite en NAS) ---
-const STORAGE_KEY_AUTH_TOKEN = 'opofinder_auth_token';
+// --- 1. Configuración de Supabase ---
+const SUPABASE_URL = 'https://cnxlamwrkljwuifglzlp.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_qzW2YoR8jLfu_7mKb0mkFA_t9nqyom9';
 
+let supabaseClient = null;
 let currentUser = null;
 let authMode = 'login'; // 'login' o 'register'
 
-function getAuthToken() {
-  return localStorage.getItem(STORAGE_KEY_AUTH_TOKEN) || '';
+function getSupabaseClient() {
+  if (!supabaseClient && window.supabase) {
+    try {
+      supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+      console.log('Supabase Auth inicializado.');
+    } catch (e) {
+      console.error('Error al instanciar Supabase:', e);
+    }
+  }
+  return supabaseClient;
 }
 
-function setAuthToken(token) {
-  if (token) {
-    localStorage.setItem(STORAGE_KEY_AUTH_TOKEN, token);
-  } else {
-    localStorage.removeItem(STORAGE_KEY_AUTH_TOKEN);
-  }
-}
-
-async function apiRequest(path, options = {}) {
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {})
-  };
-  const token = getAuthToken();
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(path, {
-    ...options,
-    headers
-  });
-
-  let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    data = null;
-  }
-
-  if (!response.ok) {
-    const errMsg = data?.error || `Error HTTP ${response.status}`;
-    const err = new Error(errMsg);
-    err.status = response.status;
-    throw err;
-  }
-
-  return data;
-}
+// Inicialización inmediata si ya está disponible
+getSupabaseClient();
 
 // --- 2. Estado de la Aplicación y Sincronización ---
 const STORAGE_KEY_OPOSICIONES = 'opofinder_cached_oposiciones';
@@ -83,25 +56,41 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Asegurar que la pantalla de login esté visible por defecto mientras se comprueba la sesión
   handleAuthState(null);
 
-  // Comprobar sesión activa contra el servidor local SQLite
-  const token = getAuthToken();
-  if (token) {
+  // Esperar brevemente a que el SDK de Supabase cargue si la red es lenta
+  let client = getSupabaseClient();
+  let retries = 0;
+  while (!client && retries < 20) {
+    await new Promise(r => setTimeout(r, 100));
+    client = getSupabaseClient();
+    retries++;
+  }
+
+  // Escuchar cambios de sesión en Supabase
+  if (client) {
     try {
-      const res = await apiRequest('/api/auth/me', { method: 'GET' });
-      if (res && res.user) {
-        handleAuthState({ user: res.user });
-      } else {
-        setAuthToken(null);
-        handleAuthState(null);
-      }
+      const { data } = await client.auth.getSession();
+      handleAuthState(data?.session || null);
+
+      client.auth.onAuthStateChange((event, session) => {
+        handleAuthState(session);
+        if (event === 'PASSWORD_RECOVERY') {
+          setTimeout(() => {
+            openProfileModal();
+            const alertEl = document.getElementById('profile-password-alert');
+            if (alertEl) {
+              alertEl.className = 'auth-alert success';
+              alertEl.textContent = 'Enlace de acceso validado. Introduce a continuación tu nueva contraseña.';
+              alertEl.style.display = 'block';
+            }
+          }, 400);
+        }
+      });
     } catch (e) {
-      console.warn('Sesión local expirada o servidor no disponible:', e.message);
-      if (e.status === 401) {
-        setAuthToken(null);
-      }
+      console.warn('Error verificando sesión:', e);
       handleAuthState(null);
     }
   } else {
+    console.warn('Librería de Supabase no disponible en este momento.');
     handleAuthState(null);
   }
 });
@@ -152,10 +141,24 @@ async function handleBetaRequestSubmit(e) {
   submitBtn.innerHTML = `<span>Registrando solicitud...</span>`;
 
   try {
-    await apiRequest('/api/beta-requests', {
-      method: 'POST',
-      body: JSON.stringify({ email, mensaje })
-    });
+    const client = getSupabaseClient();
+    if (!client) throw new Error('Servicio de conexión no disponible en este momento');
+
+    const { error } = await client.from('solicitudes_beta').insert([
+      {
+        email: email,
+        mensaje: mensaje,
+        estado: 'pendiente'
+      }
+    ]);
+
+    if (error) {
+      console.warn('Advertencia en Supabase solicitudes_beta:', error);
+      // Guardar también en respaldo local para garantizar que no se pierda la solicitud
+      const localQueue = JSON.parse(localStorage.getItem('opofinder_solicitudes_beta') || '[]');
+      localQueue.push({ email, mensaje, fecha: new Date().toISOString() });
+      localStorage.setItem('opofinder_solicitudes_beta', JSON.stringify(localQueue));
+    }
 
     alertEl.className = 'auth-alert success';
     alertEl.innerHTML = `
@@ -312,20 +315,15 @@ async function handleAuthSubmit(e) {
   }
 
   try {
+    const client = getSupabaseClient();
+    if (!client) throw new Error('No se pudo conectar con el servidor de autenticación');
+
     await new Promise(r => setTimeout(r, 200));
-    updateLoadingProgress(45, 'Autenticando con el servidor local...');
+    updateLoadingProgress(45, 'Autenticando canal seguro...');
     playAuthAudio('step');
 
-    const res = await apiRequest('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password })
-    });
-
-    if (!res || !res.token || !res.user) {
-      throw new Error('Respuesta de autenticación inválida');
-    }
-
-    setAuthToken(res.token);
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error) throw error;
 
     updateLoadingProgress(85, 'Sincronizando convocatorias del BOE y CCAA...');
     playAuthAudio('step');
@@ -335,15 +333,14 @@ async function handleAuthSubmit(e) {
     playAuthAudio('success');
     await new Promise(r => setTimeout(r, 400));
 
-    handleAuthState({ user: res.user });
-    showToast('Sesión autorizada en servidor local');
+    showToast('Sesión autorizada en Beta Privada');
   } catch (err) {
     playAuthAudio('error');
     console.error('Error de autenticación:', err);
     if (loadingScreen) loadingScreen.style.display = 'none';
     alertEl.className = 'auth-alert error';
     alertEl.textContent = err.message === 'Invalid login credentials' 
-      ? 'Credenciales no autorizadas o incorrectas.' 
+      ? 'Credenciales no autorizadas o incorrectas en esta fase de Beta Cerrada.' 
       : (err.message || 'Error al autenticar. Revisa tus credenciales e inténtalo de nuevo.');
     alertEl.style.display = 'block';
   } finally {
@@ -353,10 +350,10 @@ async function handleAuthSubmit(e) {
 
 async function handleLogout() {
   if (confirm('¿Deseas cerrar tu sesión?')) {
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {}
-    setAuthToken(null);
+    const client = getSupabaseClient();
+    if (client) {
+      await client.auth.signOut();
+    }
     currentUser = null;
     state.guardadas = [];
     state.filtrosGuardados = [];
@@ -434,16 +431,6 @@ function openProfileModal() {
   if (newPass) newPass.value = '';
   if (confirmPass) confirmPass.value = '';
 
-  const adminSection = document.getElementById('admin-local-section');
-  if (adminSection) {
-    if (currentUser.role === 'admin') {
-      adminSection.style.display = 'block';
-      loadAdminPanelData();
-    } else {
-      adminSection.style.display = 'none';
-    }
-  }
-
   if (modal) {
     modal.classList.add('active');
     document.body.style.overflow = 'hidden';
@@ -492,10 +479,14 @@ async function handleUpdatePassword(e) {
   submitBtn.innerHTML = `<span>Actualizando contraseña...</span>`;
 
   try {
-    await apiRequest('/api/auth/password', {
-      method: 'PUT',
-      body: JSON.stringify({ password: newPass })
+    const client = getSupabaseClient();
+    if (!client) throw new Error('Cliente de Supabase no disponible');
+
+    const { data, error } = await client.auth.updateUser({
+      password: newPass
     });
+
+    if (error) throw error;
 
     alertEl.className = 'auth-alert success';
     alertEl.textContent = '¡Contraseña actualizada con éxito! Tu nueva clave personal ya está activa.';
@@ -518,116 +509,6 @@ async function handleUpdatePassword(e) {
       <svg class="icon-inline" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
       <span>Guardar Nueva Contraseña</span>
     `;
-  }
-}
-
-// --- 4.2 Panel de Administración Local (SQLite NAS) ---
-async function loadAdminPanelData() {
-  if (!currentUser || currentUser.role !== 'admin') return;
-  const betaListEl = document.getElementById('admin-beta-requests-list');
-  const usersListEl = document.getElementById('admin-users-list');
-
-  try {
-    const [betaRes, usersRes] = await Promise.all([
-      apiRequest('/api/admin/beta-requests', { method: 'GET' }),
-      apiRequest('/api/admin/users', { method: 'GET' })
-    ]);
-
-    const betaReqs = betaRes?.data || [];
-    if (betaListEl) {
-      if (betaReqs.length === 0) {
-        betaListEl.innerHTML = '<span>No hay solicitudes registradas.</span>';
-      } else {
-        betaListEl.innerHTML = betaReqs.map(r => `
-          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-subtle);">
-            <div style="min-width: 0;">
-              <strong style="color: var(--text-main); display: block; word-break: break-all;">${escapeHTML(r.email)}</strong>
-              <span style="display: block; font-size: 11px; color: var(--text-muted);">${escapeHTML(r.mensaje)}</span>
-            </div>
-            ${r.estado === 'pendiente'
-              ? `<button type="button" class="btn btn-primary btn-sm" onclick="handleApproveBetaRequest('${r.id}')">Aprobar</button>`
-              : `<span class="badge badge-status-abierto">Aprobada</span>`}
-          </div>
-        `).join('');
-      }
-    }
-
-    const users = usersRes?.data || [];
-    if (usersListEl) {
-      usersListEl.innerHTML = users.map(u => `
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px;">
-          <span style="color: var(--text-main); word-break: break-all;">${escapeHTML(u.email)} <small style="color: var(--text-muted);">(${escapeHTML(u.role)})</small></span>
-          ${u.id !== currentUser.id
-            ? `<button type="button" class="btn btn-outline btn-sm" style="color: var(--danger);" onclick="handleDeleteLocalUser('${u.id}', '${escapeHTML(u.email)}')">Eliminar</button>`
-            : `<span style="font-size: 11px; color: var(--text-muted);">Tú</span>`}
-        </div>
-      `).join('');
-    }
-  } catch (err) {
-    console.warn('Error cargando panel admin:', err);
-  }
-}
-
-async function handleAdminCreateUser(e) {
-  e.preventDefault();
-  const emailInput = document.getElementById('admin-new-user-email');
-  const passInput = document.getElementById('admin-new-user-password');
-  const alertEl = document.getElementById('admin-local-alert');
-  if (!emailInput || !alertEl) return;
-
-  const email = emailInput.value.trim();
-  const password = passInput ? passInput.value.trim() : '';
-  alertEl.style.display = 'none';
-
-  try {
-    const res = await apiRequest('/api/admin/users', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: password || undefined })
-    });
-    alertEl.className = 'auth-alert success';
-    alertEl.innerHTML = `Usuario <strong>${escapeHTML(res.user.email)}</strong> creado.<br>Contraseña asignada: <code>${escapeHTML(res.password)}</code>`;
-    alertEl.style.display = 'block';
-    emailInput.value = '';
-    if (passInput) passInput.value = '';
-    loadAdminPanelData();
-  } catch (err) {
-    alertEl.className = 'auth-alert error';
-    alertEl.textContent = err.message || 'No se pudo crear el usuario.';
-    alertEl.style.display = 'block';
-  }
-}
-
-async function handleApproveBetaRequest(reqId) {
-  const alertEl = document.getElementById('admin-local-alert');
-  try {
-    const res = await apiRequest(`/api/admin/beta-requests/${encodeURIComponent(reqId)}/approve`, {
-      method: 'POST'
-    });
-    if (alertEl) {
-      alertEl.className = 'auth-alert success';
-      alertEl.innerHTML = res.password
-        ? `Solicitud aprobada para <strong>${escapeHTML(res.email)}</strong>.<br>Contraseña provisional generada: <code>${escapeHTML(res.password)}</code>`
-        : `Solicitud marcada como aprobada (${escapeHTML(res.email)} ya tenía cuenta).`;
-      alertEl.style.display = 'block';
-    }
-    loadAdminPanelData();
-  } catch (err) {
-    if (alertEl) {
-      alertEl.className = 'auth-alert error';
-      alertEl.textContent = err.message || 'Error al aprobar solicitud.';
-      alertEl.style.display = 'block';
-    }
-  }
-}
-
-async function handleDeleteLocalUser(userId, email) {
-  if (!confirm(`¿Eliminar el usuario local ${email}? Se borrarán sus oposiciones guardadas y filtros.`)) return;
-  try {
-    await apiRequest(`/api/admin/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
-    showToast('Usuario eliminado');
-    loadAdminPanelData();
-  } catch (err) {
-    showToast(err.message || 'No se pudo eliminar el usuario');
   }
 }
 
@@ -1063,12 +944,12 @@ async function searchBOE(options = {}) {
   // 2. Ejecutar tareas en paralelo para máximo rendimiento
   const tasks = [];
 
-  // Tarea A: Convocatorias desde base de datos local SQLite
-  if (getAuthToken()) {
+  // Tarea A: Convocatorias desde Supabase (si está configurado)
+  const client = getSupabaseClient();
+  if (client) {
     tasks.push(
-      apiRequest('/api/convocatorias', { method: 'GET' }).then(res => {
-        const dbData = res?.data || [];
-        if (dbData.length > 0) {
+      client.from('convocatorias').select('*').then(({ data: dbData, error }) => {
+        if (!error && dbData && dbData.length > 0) {
           const list = [];
           for (const item of dbData) {
             list.push({
@@ -1093,7 +974,7 @@ async function searchBOE(options = {}) {
         }
         return [];
       }).catch(err => {
-        console.warn('Convocatorias locales omitidas:', err);
+        console.warn('Convocatorias en Supabase omitidas:', err);
         return [];
       })
     );
@@ -1832,25 +1713,22 @@ async function saveOposicionToStorage(item) {
   // Caché local para velocidad
   localStorage.setItem(`opofinder_saved_${currentUser.id}`, JSON.stringify(state.guardadas));
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try {
-      await apiRequest('/api/guardadas', {
-        method: 'POST',
-        body: JSON.stringify({
-          id: item.id,
-          titulo: item.titulo,
-          organismo: item.organismo,
-          categoria: item.categoria,
-          region: item.region,
-          fecha_convocatoria: item.fechaPublicacion,
-          plazo_limite: item.plazoLimite,
-          url_pdf: item.urlPdf,
-          url_oficial: item.urlOficial,
-          notas: item.notas || ''
-        })
+      await supabaseClient.from('oposiciones_guardadas').upsert({
+        id: item.id,
+        user_id: currentUser.id,
+        titulo: item.titulo,
+        organismo: item.organismo,
+        categoria: item.categoria,
+        region: item.region,
+        fecha_convocatoria: item.fechaPublicacion,
+        plazo_limite: item.plazoLimite,
+        url_pdf: item.urlPdf,
+        url_oficial: item.urlOficial
       });
     } catch (err) {
-      console.warn('Error al guardar en SQLite local:', err);
+      console.warn('Error al guardar en Supabase:', err);
     }
   }
 }
@@ -1858,11 +1736,14 @@ async function saveOposicionToStorage(item) {
 async function deleteSavedOposicionFromStorage(id) {
   localStorage.setItem(`opofinder_saved_${currentUser.id}`, JSON.stringify(state.guardadas));
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try {
-      await apiRequest(`/api/guardadas/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await supabaseClient.from('oposiciones_guardadas')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', currentUser.id);
     } catch (err) {
-      console.warn('Error al borrar en SQLite local:', err);
+      console.warn('Error al borrar en Supabase:', err);
     }
   }
 }
@@ -1880,11 +1761,14 @@ async function loadSavedOposiciones() {
     } catch(e){}
   }
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try {
-      const res = await apiRequest('/api/guardadas', { method: 'GET' });
-      const data = res?.data;
-      if (Array.isArray(data)) {
+      const { data, error } = await supabaseClient
+        .from('oposiciones_guardadas')
+        .select('*')
+        .eq('user_id', currentUser.id);
+
+      if (!error && data) {
         state.guardadas = data.map(d => recalculateOpoDeadline({
           id: d.id,
           titulo: d.titulo,
@@ -1894,13 +1778,12 @@ async function loadSavedOposiciones() {
           fechaPublicacion: d.fecha_convocatoria,
           plazoLimite: d.plazo_limite,
           urlPdf: d.url_pdf,
-          urlOficial: d.url_oficial,
-          notas: d.notas || ''
+          urlOficial: d.url_oficial
         }));
         localStorage.setItem(`opofinder_saved_${currentUser.id}`, JSON.stringify(state.guardadas));
       }
     } catch (err) {
-      console.log('Error o sin conexión con el servidor local al cargar guardadas.');
+      console.log('Error o sin conexión remota al cargar guardadas.');
     }
   }
   updateSavedBadge();
@@ -1938,18 +1821,15 @@ async function saveCurrentFilter() {
   state.filtrosGuardados.push(newFilter);
   localStorage.setItem(`opofinder_filters_${currentUser.id}`, JSON.stringify(state.filtrosGuardados));
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try {
-      await apiRequest('/api/filtros', {
-        method: 'POST',
-        body: JSON.stringify({
-          id: newFilter.id,
-          nombre: newFilter.nombre,
-          categoria: newFilter.categoria,
-          region: newFilter.region,
-          palabra_clave: newFilter.palabra_clave,
-          activo: true
-        })
+      await supabaseClient.from('filtros').insert({
+        user_id: currentUser.id,
+        nombre: newFilter.nombre,
+        categoria: newFilter.categoria,
+        region: newFilter.region,
+        palabra_clave: newFilter.palabra_clave,
+        activo: true
       });
     } catch(e){}
   }
@@ -1966,11 +1846,14 @@ async function loadSavedFilters() {
     try { state.filtrosGuardados = JSON.parse(local); } catch(e){}
   }
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try {
-      const res = await apiRequest('/api/filtros', { method: 'GET' });
-      const data = res?.data;
-      if (Array.isArray(data)) {
+      const { data, error } = await supabaseClient
+        .from('filtros')
+        .select('*')
+        .eq('user_id', currentUser.id);
+
+      if (!error && data) {
         state.filtrosGuardados = data;
         localStorage.setItem(`opofinder_filters_${currentUser.id}`, JSON.stringify(state.filtrosGuardados));
       }
@@ -2307,9 +2190,12 @@ async function deleteFilter(id) {
   state.filtrosGuardados = state.filtrosGuardados.filter(f => f.id !== id);
   localStorage.setItem(`opofinder_filters_${currentUser.id}`, JSON.stringify(state.filtrosGuardados));
   
-  if (getAuthToken() && currentUser) {
+  if (supabaseClient && currentUser) {
     try { 
-      await apiRequest(`/api/filtros/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await supabaseClient.from('filtros')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', currentUser.id); 
     } catch(e){}
   }
   
@@ -2321,7 +2207,7 @@ async function deleteFilter(id) {
 // --- 11. Service Worker & Notificaciones PWA ---
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=15').catch(err => {
+    navigator.serviceWorker.register('./sw.js?v=16').catch(err => {
       console.warn('Fallo SW:', err);
     });
   }
@@ -3065,13 +2951,13 @@ async function saveOpoNotes(id) {
     state.currentModalOpo.notas = notes;
   }
 
-  // Sincronizar en SQLite local si está guardada
-  if (getAuthToken() && currentUser) {
+  // Sincronizar en Supabase si está guardada
+  if (supabaseClient && currentUser) {
     try {
-      await apiRequest(`/api/guardadas/${encodeURIComponent(id)}/notes`, {
-        method: 'PATCH',
-        body: JSON.stringify({ notas: notes })
-      });
+      await supabaseClient.from('oposiciones_guardadas')
+        .update({ notas: notes })
+        .eq('id', id)
+        .eq('user_id', currentUser.id);
     } catch(e){}
   }
 
